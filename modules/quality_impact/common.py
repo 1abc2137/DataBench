@@ -336,31 +336,45 @@ def keep_most_complete(df: pd.DataFrame, target: str) -> pd.DataFrame:
     )
 
 
-_DITTO_GROUPS = None
-_DITTO_GROUPS_PATH = Path(__file__).with_name('ditto') / 'groups.json'
-_DITTO_MAX_ROWS = 12007  # CleanML Restaurant 的行数，用于判断数据是否匹配
+_DITTO_DIR = Path(__file__).with_name('ditto')
+_DITTO_CACHE: dict[str, object] = {}
 
 
-def _load_ditto_groups() -> list[list[int]]:
-    global _DITTO_GROUPS
-    if _DITTO_GROUPS is None:
-        with _DITTO_GROUPS_PATH.open(encoding='utf-8') as fh:
-            _DITTO_GROUPS = json.load(fh)
-    return _DITTO_GROUPS
+def _load_ditto_manifest() -> dict[tuple, dict]:
+    """数据集签名（特征列名集合）→ 重复组文件。"""
+    if 'manifest' not in _DITTO_CACHE:
+        with (_DITTO_DIR / 'manifest.json').open(encoding='utf-8') as fh:
+            items = json.load(fh)
+        _DITTO_CACHE['manifest'] = {
+            tuple(sorted(item['columns'])): item for item in items
+        }
+    return _DITTO_CACHE['manifest']  # type: ignore[return-value]
+
+
+def _load_ditto_groups(file_name: str) -> list[list[int]]:
+    key = f'groups:{file_name}'
+    if key not in _DITTO_CACHE:
+        with (_DITTO_DIR / file_name).open(encoding='utf-8') as fh:
+            _DITTO_CACHE[key] = json.load(fh)
+    return _DITTO_CACHE[key]  # type: ignore[return-value]
 
 
 def ditto_dedup(df: pd.DataFrame, target: str) -> pd.DataFrame:
     """按 Ditto 预测出的重复组去重：每组保留第一条出现的行。
 
-    该组文件由 ``modules/quality_impact/ditto`` 下的 Ditto 实验离线生成，
-    行号对应 CleanML Restaurant 数据。若当前数据不是 Restaurant（行号越界），
-    则原样返回，避免在其它数据集上误删。
+    重复组是离线实验针对具体数据集生成的，通过特征列名集合识别当前数据；
+    识别不到（或行号越界）时原样返回，避免在其它数据上误删。
     """
-    groups = _load_ditto_groups()
-    ids = pd.to_numeric(df['__row_id'], errors='coerce')
-    if ids.isna().any() or ids.max() >= _DITTO_MAX_ROWS:
+    feats = tuple(sorted(_feature_cols(df, target)))
+    entry = _load_ditto_manifest().get(feats)
+    if entry is None:
         return df
 
+    ids = pd.to_numeric(df['__row_id'], errors='coerce')
+    if ids.isna().any() or ids.max() >= entry['rows']:
+        return df
+
+    groups = _load_ditto_groups(entry['file'])
     present = set(ids.astype(int))
     drop: set[int] = set()
     for group in groups:

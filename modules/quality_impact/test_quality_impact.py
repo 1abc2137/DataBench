@@ -36,6 +36,11 @@ DEMO = ROOT / 'datasets/samples/quality_demo.csv'
 BREAST_CANCER = ROOT / 'datasets/samples/breast_cancer.csv'
 ADULT = ROOT / 'datasets/samples/adult.csv'
 
+# Adult 体量大、默认不提交，缺失时跳过相关用例，其余数据集照常测试
+PUBLIC_DATASETS = [(BREAST_CANCER, 500)]
+if ADULT.exists():
+    PUBLIC_DATASETS.append((ADULT, 20000))
+
 
 def _demo_df() -> pd.DataFrame:
     return load_csv(DEMO)
@@ -188,10 +193,7 @@ def test_complex_duplicate_cleaners_remove_dupes(cleaner):
 # 公开数据集：Breast Cancer / Adult 可加载、可跑通
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('path,min_rows', [
-    (BREAST_CANCER, 500),
-    (ADULT, 20000),
-])
+@pytest.mark.parametrize('path,min_rows', PUBLIC_DATASETS)
 def test_public_datasets_load(path, min_rows):
     df = load_csv(path)
     assert 'label' in df.columns
@@ -199,7 +201,7 @@ def test_public_datasets_load(path, min_rows):
     assert set(pd.to_numeric(df['label'], errors='coerce').dropna().unique()) == {0.0, 1.0}
 
 
-@pytest.mark.parametrize('path', [BREAST_CANCER, ADULT])
+@pytest.mark.parametrize('path', [path for path, _ in PUBLIC_DATASETS])
 def test_public_datasets_run_experiment(path):
     result = run_quality_experiment(load_csv(path), 'label', 'missing', 0.1, 0, 'logreg')
     conditions = [c['condition'] for c in result['comparisons']]
@@ -298,3 +300,10 @@ def test_ditto_dedup_skips_other_dataset():
 
     df = _demo_df()
     assert len(ditto_dedup(df, 'label')) == len(df)
+
+def test_ditto_dedup_applies_on_movie():
+    """Movie 已在 manifest 中，Ditto 去重应实际删除重复行。"""
+    from modules.quality_impact.common import ditto_dedup
+
+    df = load_csv(ROOT / 'datasets/samples/movie.csv')
+    assert len(ditto_dedup(df, 'label')) < len(df)
