@@ -53,16 +53,35 @@ def split_dataframe(df: pd.DataFrame, target: str, seed: int = 0, test_size: flo
     return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
 
-def to_matrix(df: pd.DataFrame, target: str) -> tuple[pd.DataFrame, np.ndarray]:
-    """把 DataFrame 编码成数值特征矩阵与 int 目标数组（类别列做整数编码）。"""
-    X = df.drop(columns=[target], errors='ignore')
-    X = X.drop(columns=['__row_id'], errors='ignore')
-    encoded = pd.DataFrame(index=X.index)
+def fit_encoder(df: pd.DataFrame, target: str) -> dict[str, object]:
+    """在训练集上拟合编码规则：数值列标记为 numeric，类别列记录其类别集合。"""
+    X = df.drop(columns=[target, '__row_id'], errors='ignore')
+    spec: dict[str, object] = {}
     for col in X.columns:
         numeric = pd.to_numeric(X[col], errors='coerce')
-        encoded[col] = numeric if numeric.notna().any() else pd.factorize(X[col])[0]
+        if numeric.notna().any():
+            spec[col] = 'numeric'
+        else:
+            spec[col] = pd.CategoricalDtype(categories=pd.Categorical(X[col].astype('object')).categories)
+    return spec
+
+
+def transform(df: pd.DataFrame, target: str, spec: dict[str, object]) -> tuple[pd.DataFrame, np.ndarray]:
+    """按已拟合的编码规则转换数据；未在训练集出现过的类别编码为 -1。"""
+    X = df.drop(columns=[target, '__row_id'], errors='ignore')
+    encoded = pd.DataFrame(index=X.index)
+    for col, rule in spec.items():
+        if rule == 'numeric':
+            encoded[col] = pd.to_numeric(X[col], errors='coerce')
+        else:
+            encoded[col] = X[col].astype(rule).cat.codes
     y = pd.to_numeric(df[target], errors='coerce').astype(int).to_numpy()
     return encoded, y
+
+
+def to_matrix(df: pd.DataFrame, target: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """兼容旧接口：在传入数据上拟合编码并立即转换（不保证与其它批次一致）。"""
+    return transform(df, target, fit_encoder(df, target))
 
 
 def evaluate(model, X_test, y_test) -> dict[str, float]:
@@ -428,10 +447,10 @@ CLEANERS = {
 _EMPTY_METRICS = {'accuracy': None, 'precision': None, 'recall': None, 'f1': None}
 
 
-def _train_cleaned(cleaned_df, target, X_test, y_test, classifier, seed: int = 0) -> dict[str, float | None]:
+def _train_cleaned(cleaned_df, target, spec, X_test, y_test, classifier, seed: int = 0) -> dict[str, float | None]:
     if cleaned_df is None or len(cleaned_df) < 5:
         return dict(_EMPTY_METRICS)
-    X, y = to_matrix(cleaned_df, target)
+    X, y = transform(cleaned_df, target, spec)
     if len(np.unique(y)) < 2:
         return dict(_EMPTY_METRICS)
     return train_eval(X, y, X_test, y_test, classifier, seed=seed)
@@ -461,13 +480,14 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
         raise ValueError(f'目标列 {target!r} 不存在于数据中')
 
     train_df, test_df = split_dataframe(df, target, seed=seed)
-    X_train, y_train = to_matrix(train_df, target)
-    X_test, y_test = to_matrix(test_df, target)
+    spec = fit_encoder(train_df, target)
+    X_train, y_train = transform(train_df, target, spec)
+    X_test, y_test = transform(test_df, target, spec)
 
     clean_metrics = train_eval(X_train, y_train, X_test, y_test, classifier, seed=seed)
 
     polluted_df = PERTURBERS[error_type](train_df, target, rate, seed)
-    X_polluted, y_polluted = to_matrix(polluted_df, target)
+    X_polluted, y_polluted = transform(polluted_df, target, spec)
     # polluted 条件不做规范清洗；缺失值用 0 填充仅为让模型可运行（语义见 metadata note）
     polluted_metrics = train_eval(X_polluted.fillna(0.0), y_polluted, X_test, y_test, classifier, seed=seed)
 
@@ -485,7 +505,7 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
     for idx, (key, label, fn) in enumerate(strategies, start=1):
         cleaned_df = fn(polluted_df, target)
         cleaned_dfs.append(cleaned_df)
-        m = _train_cleaned(cleaned_df, target, X_test, y_test, classifier, seed=seed)
+        m = _train_cleaned(cleaned_df, target, spec, X_test, y_test, classifier, seed=seed)
         cond = f'strategy{idx}'
         strategy_results.append({'key': key, 'label': label, 'condition': cond})
         comparisons.append({'condition': cond, **m})

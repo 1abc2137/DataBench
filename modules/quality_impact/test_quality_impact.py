@@ -316,3 +316,15 @@ def test_impute_median_dummy_marks_missing_category():
     cleaned = impute_median_dummy(polluted, 'label')
     assert cleaned[_feats(cleaned)].isna().sum().sum() == 0
     assert (cleaned['edu'].astype(str) == 'missing').any()
+
+def test_categorical_encoding_consistent():
+    """同一类别在训练集/测试集/清洗后数据中编号必须一致。"""
+    from modules.quality_impact.common import fit_encoder, transform
+
+    df = _demo_df()
+    spec = fit_encoder(df, 'label')
+    a, _ = transform(df, 'label', spec)
+    shuffled = df.sample(frac=1, random_state=1)
+    b, _ = transform(shuffled, 'label', spec)
+    assert (a['edu'] == b['edu'].reindex(a.index)).all()
+    assert (a['region'] == b['region'].reindex(a.index)).all()
