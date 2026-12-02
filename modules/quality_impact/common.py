@@ -158,6 +158,22 @@ def drop_missing_rows(df: pd.DataFrame, target: str) -> pd.DataFrame:
     return df.dropna(subset=_feature_cols(df, target))
 
 
+def impute_median_dummy(df: pd.DataFrame, target: str) -> pd.DataFrame:
+    """论文方法 Median+Dummy：数值列中位数填充，类别列填 ``'missing'`` 哑变量。
+
+    与 ``impute_median_mode`` 的区别在类别列：众数插补把缺失并入最常见的类别，
+    哑变量则把“缺失”保留为一个独立取值，避免掩盖缺失本身的信息。
+    """
+    cleaned = df.copy()
+    for col in _feature_cols(df, target):
+        numeric = pd.to_numeric(cleaned[col], errors='coerce')
+        if numeric.notna().any():
+            cleaned[col] = numeric.fillna(numeric.median())
+        else:
+            cleaned[col] = cleaned[col].fillna('missing')
+    return cleaned
+
+
 def impute_median_mode(df: pd.DataFrame, target: str) -> pd.DataFrame:
     """统计策略：数值列中位数填充，类别列众数填充。"""
     cleaned = df.copy()
@@ -392,7 +408,7 @@ CLEANERS = {
     'missing': [
         ('drop_rows', '删除缺失行', drop_missing_rows),
         ('impute', '中位数/众数插补', impute_median_mode),
-        ('knn_impute', 'K近邻插补', knn_impute),
+        ('impute_dummy', '中位数+哑变量插补', impute_median_dummy),
         ('iterative_impute', '迭代回归插补', iterative_impute),
     ],
     'outlier': [

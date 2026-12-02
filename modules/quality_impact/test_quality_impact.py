@@ -307,3 +307,12 @@ def test_ditto_dedup_applies_on_movie():
 
     df = load_csv(ROOT / 'datasets/samples/movie.csv')
     assert len(ditto_dedup(df, 'label')) < len(df)
+
+def test_impute_median_dummy_marks_missing_category():
+    """Median+Dummy：数值列填中位数，类别列保留 "missing" 取值。"""
+    from modules.quality_impact.common import impute_median_dummy
+
+    polluted = inject_missing(_demo_df(), 'label', 0.3, seed=0)
+    cleaned = impute_median_dummy(polluted, 'label')
+    assert cleaned[_feats(cleaned)].isna().sum().sum() == 0
+    assert (cleaned['edu'].astype(str) == 'missing').any()
