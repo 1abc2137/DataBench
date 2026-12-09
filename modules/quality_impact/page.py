@@ -150,6 +150,31 @@ def _render_single(result, conditions) -> None:
     st.markdown('#### 条件对比（下游指标）')
     st.dataframe(styler, width='stretch')
 
+    cleaner_stats = result.predictions.get('cleaning_quality') or {}
+    if cleaner_stats:
+        rows = []
+        for cond in order:
+            item = cleaner_stats.get(cond) or {}
+            rows.append({
+                '条件': labels[cond],
+                '行数': item.get('rows'),
+                '保留率': item.get('keep_rate'),
+                '纯度': item.get('purity'),
+                '误删率': item.get('lost_clean_rate'),
+                '漏检率': item.get('missed_dirty_rate'),
+            })
+        cq_df = pd.DataFrame(rows).set_index('条件')
+        st.markdown('#### 清洗质量（相对注入前的干净训练集）')
+        st.dataframe(
+            cq_df.style.format(
+                {'保留率': '{:.1%}', '纯度': '{:.1%}', '误删率': '{:.1%}', '漏检率': '{:.1%}'},
+                na_rep='—',
+            ),
+            width='stretch',
+        )
+        st.caption('保留率=清洗后行数/原始行数；纯度=留下行中仍是原始干净行的比例；'
+                   '误删率=被误删的干净行比例；漏检率=残留的污染行比例。')
+
     if show_multi:
         rows = []
         for cond in order:

@@ -328,3 +328,12 @@ def test_categorical_encoding_consistent():
     b, _ = transform(shuffled, 'label', spec)
     assert (a['edu'] == b['edu'].reindex(a.index)).all()
     assert (a['region'] == b['region'].reindex(a.index)).all()
+
+def test_cleaning_quality_metrics():
+    """清洗质量：污染后漏检率 1、干净行纯度为 1、删除策略保留率为 1。"""
+    result = run_quality_experiment(_demo_df(), 'label', 'duplicate', 0.3, 0, 'logreg')
+    cq = result['cleaning_quality']
+    assert cq['clean']['purity'] == 1.0
+    assert cq['polluted']['missed_dirty_rate'] == 1.0
+    assert cq['strategy1']['keep_rate'] == 1.0
+    assert 0.0 <= cq['strategy1']['purity'] <= 1.0

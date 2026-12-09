@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -472,6 +473,28 @@ def _quality_metrics(train_df, polluted_df, cleaned_dfs, target, error_type, rat
     return metrics
 
 
+def _row_counter(df: pd.DataFrame, target: str) -> Counter:
+    """把每行（特征 + 标签）计数，用于与干净训练集做多重集比较。"""
+    feats = _feature_cols(df, target)
+    return Counter(tuple(str(row[c]) for c in feats) + (str(row[target]),) for _, row in df.iterrows())
+
+
+def _cleaning_quality(clean_ref: Counter, dirty: Counter, cleaned: pd.DataFrame, target: str) -> dict:
+    """评估一次清洗：留下多少、留下的是不是真数据、删错多少、漏掉多少脏数据。"""
+    got = _row_counter(cleaned, target)
+    total = sum(got.values())
+    clean_total = sum(clean_ref.values())
+    dirty_total = sum(dirty.values())
+    kept_clean = sum((got & clean_ref).values())
+    return {
+        'rows': int(total),
+        'keep_rate': float(total / clean_total) if clean_total else None,
+        'purity': float(kept_clean / total) if total else None,
+        'lost_clean_rate': float((clean_total - kept_clean) / clean_total) if clean_total else None,
+        'missed_dirty_rate': float(sum((got & dirty).values()) / dirty_total) if dirty_total else None,
+    }
+
+
 def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> dict:
     """跑完整条件对比：clean / polluted / 全部清洗策略。"""
     if error_type not in PERTURBERS:
@@ -483,10 +506,12 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
     spec = fit_encoder(train_df, target)
     X_train, y_train = transform(train_df, target, spec)
     X_test, y_test = transform(test_df, target, spec)
+    clean_ref = _row_counter(train_df, target)
 
     clean_metrics = train_eval(X_train, y_train, X_test, y_test, classifier, seed=seed)
 
     polluted_df = PERTURBERS[error_type](train_df, target, rate, seed)
+    dirty = _row_counter(polluted_df, target) - clean_ref
     X_polluted, y_polluted = transform(polluted_df, target, spec)
     # polluted 条件不做规范清洗；缺失值用 0 填充仅为让模型可运行（语义见 metadata note）
     polluted_metrics = train_eval(X_polluted.fillna(0.0), y_polluted, X_test, y_test, classifier, seed=seed)
@@ -502,6 +527,10 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
         'clean_f1': clean_metrics['f1'],
         'polluted_f1': polluted_metrics['f1'],
     }
+    cleaning_quality = {
+        'clean': _cleaning_quality(clean_ref, dirty, train_df, target),
+        'polluted': _cleaning_quality(clean_ref, dirty, polluted_df, target),
+    }
     for idx, (key, label, fn) in enumerate(strategies, start=1):
         cleaned_df = fn(polluted_df, target)
         cleaned_dfs.append(cleaned_df)
@@ -509,6 +538,7 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
         cond = f'strategy{idx}'
         strategy_results.append({'key': key, 'label': label, 'condition': cond})
         comparisons.append({'condition': cond, **m})
+        cleaning_quality[cond] = _cleaning_quality(clean_ref, dirty, cleaned_df, target)
         downstream_metrics[f'{cond}_f1'] = m['f1']
 
     return {
@@ -516,6 +546,7 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
         'downstream_metrics': downstream_metrics,
         'comparisons': comparisons,
         'strategies': strategy_results,
+        'cleaning_quality': cleaning_quality,
         'metadata': {
             'target': target,
             'error_type': error_type,
@@ -586,6 +617,7 @@ def build_algorithm_run(error_type: str, algorithm_id: str):
                 'downstream_metrics': payload['downstream_metrics'],
                 'comparisons': payload['comparisons'],
                 'strategies': payload['strategies'],
+                'cleaning_quality': payload['cleaning_quality'],
                 'multiseed': aggregate_multiseed(runs),
             },
             metrics=payload['downstream_metrics'],
