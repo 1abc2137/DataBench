@@ -495,6 +495,54 @@ def _cleaning_quality(clean_ref: Counter, dirty: Counter, cleaned: pd.DataFrame,
     }
 
 
+def _imputation_quality(train_df, polluted_df, cleaned_df, target) -> dict:
+    """插补质量：只统计被注入缺失的格子，与注入前真值比较。
+
+    - 数值列：归一化 MAE（绝对误差 / 该列标准差，再取平均）
+    - 类别列：命中率（填对的比例）
+    """
+    feats = _feature_cols(polluted_df, target)
+    truth = train_df.drop_duplicates('__row_id').set_index('__row_id')
+    pred = cleaned_df.drop_duplicates('__row_id').set_index('__row_id')
+    total_missing = 0
+    evaluated = 0
+    num_err = 0.0
+    num_cells = 0
+    cat_hits = 0
+    cat_cells = 0
+
+    for col in feats:
+        mask = polluted_df[col].isna()
+        if not mask.any():
+            continue
+        ids = polluted_df.loc[mask, '__row_id']
+        total_missing += len(ids)
+        present = ids[ids.isin(pred.index) & ids.isin(truth.index)]
+        if present.empty:
+            continue
+        evaluated += len(present)
+        t = truth.loc[present, col]
+        p = pred.loc[present, col]
+        t_num = pd.to_numeric(t, errors='coerce')
+        if t_num.notna().any():
+            std = pd.to_numeric(truth[col], errors='coerce').std()
+            p_num = pd.to_numeric(p, errors='coerce')
+            if pd.notna(std) and std > 0:
+                err = (p_num - t_num).abs() / std
+                num_err += float(err.fillna(1.0).sum())
+                num_cells += len(present)
+        else:
+            cat_cells += len(present)
+            cat_hits += int((p.astype(str) == t.astype(str)).sum())
+
+    return {
+        'impute_missing_cells': int(total_missing),
+        'impute_evaluated_cells': int(evaluated),
+        'impute_numeric_mae': float(num_err / num_cells) if num_cells else None,
+        'impute_categorical_hit': float(cat_hits / cat_cells) if cat_cells else None,
+    }
+
+
 def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> dict:
     """跑完整条件对比：clean / polluted / 全部清洗策略。"""
     if error_type not in PERTURBERS:
@@ -539,6 +587,10 @@ def run_quality_experiment(df, target, error_type, rate, seed, classifier) -> di
         strategy_results.append({'key': key, 'label': label, 'condition': cond})
         comparisons.append({'condition': cond, **m})
         cleaning_quality[cond] = _cleaning_quality(clean_ref, dirty, cleaned_df, target)
+        if error_type == 'missing':
+            cleaning_quality[cond].update(
+                _imputation_quality(train_df, polluted_df, cleaned_df, target)
+            )
         downstream_metrics[f'{cond}_f1'] = m['f1']
 
     return {

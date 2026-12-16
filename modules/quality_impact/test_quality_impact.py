@@ -337,3 +337,12 @@ def test_cleaning_quality_metrics():
     assert cq['polluted']['missed_dirty_rate'] == 1.0
     assert cq['strategy1']['keep_rate'] == 1.0
     assert 0.0 <= cq['strategy1']['purity'] <= 1.0
+
+def test_imputation_error_metrics():
+    """缺失实验应输出插补误差：删除策略不产插补值，中位数/哑变量策略命中率不同。"""
+    r = run_quality_experiment(_demo_df(), 'label', 'missing', 0.3, 0, 'logreg')
+    cq = r['cleaning_quality']
+    assert cq['strategy1']['impute_evaluated_cells'] == 0
+    assert cq['strategy2']['impute_evaluated_cells'] > 0
+    assert 0.0 <= cq['strategy2']['impute_categorical_hit'] <= 1.0
+    assert cq['strategy3']['impute_categorical_hit'] == 0.0

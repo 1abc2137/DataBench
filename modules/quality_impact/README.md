@@ -59,7 +59,7 @@ uv run python -m streamlit run app.py
 - `downstream_metrics`：六个条件各自的 `clean_f1` / `polluted_f1` / `strategy1_f1` ~ `strategy4_f1`；
 - `comparisons`：六个条件各自的 `accuracy` / `precision` / `recall` / `f1`；
 - `strategies`：本次运行的策略清单（`key` / `label` / `condition`），页面据此生成中文标签；
-- `cleaning_quality`：每个条件相对“注入前干净训练集”的清洗质量，含 `keep_rate`（保留率）、`purity`（纯度）、`lost_clean_rate`（误删率）、`missed_dirty_rate`（漏检率）；
+- `cleaning_quality`：每个条件相对“注入前干净训练集”的清洗质量，含 `keep_rate`（保留率）、`purity`（纯度）、`lost_clean_rate`（误删率）、`missed_dirty_rate`（漏检率）；缺失值实验还含 `impute_numeric_mae`（数值列归一化 MAE）、`impute_categorical_hit`（类别命中率）以及被评估的格子数；
 - `multiseed`：每个条件的 `f1_mean` / `f1_std` / `f1_min` / `f1_max` / `n`，仅在 `params['n_seeds'] > 1` 时包含多次运行。
 
 `metrics` 与 `downstream_metrics` 保持一致，便于直接比较。`metadata` 记录目标列、错误类型、扰动比例、随机种子、分类器、四种清洗策略名，以及 `n_seeds` 与本次实际使用的 `seeds` 列表。页面运行后通过 `save_experiment` 保存完整实验 JSON（配置、指标、元数据、预测结果），样例结果见 `EXPERIMENTS.md`。
