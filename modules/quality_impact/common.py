@@ -174,14 +174,13 @@ def inject_outlier(df: pd.DataFrame, target: str, rate: float, seed: int) -> pd.
 
 
 # ---------------------------------------------------------------------------
-# 重复污染与近似重复检测的调参（内部常数，不暴露到页面）
+# 重复污染的调参（内部常数，不暴露到页面）
 # 语义：复制部分实体，副本分「精确副本」与「脏副本（近似重复）」两类，
 # 这样精确去重只能修复精确副本，只有相似度匹配能修复脏副本。
 # ---------------------------------------------------------------------------
 _DUP_DIRTY_PROB = 0.6        # 每个副本是「脏副本」的概率，其余为精确副本
 _DUP_CORRUPT_FRAC = 0.25     # 脏副本被污染的特征列占比
 _DUP_NOISE_SCALE = 5.0       # 数值列噪声尺度（× 列标准差，模拟「录入错/错位」的粗大误差）
-_DUP_SIM_THRESHOLD = 0.6     # 近似重复判定：两行加权列一致比例阈值
 _DUP_BLOCKING_MIN_CARD = 20  # blocking 用类别列的最低基数
 _DUP_BRUTE_MAX = 2000        # 行数不超过该值用两两比对，否则 blocking
 _DUP_BUCKET_CAP = 200        # blocking 单桶最大行数（跳过超大桶，防零膨胀列爆炸）
@@ -195,7 +194,7 @@ def inject_duplicate(df: pd.DataFrame, target: str, rate: float, seed: int) -> p
     - 脏副本（概率 _DUP_DIRTY_PROB）：近似重复，若干字段被污染（数值加噪声、
       类别换成该列另一个取值），标签不变。
 
-    这样不同清洗策略会真正分化：精确去重只修复精确副本，近似重复匹配才能修复脏副本。
+    这样不同清洗策略会真正分化：精确去重只修复精确副本，相似度匹配（ZeroER / Ditto）才能修复脏副本。
     """
     rng = np.random.default_rng(seed)
     n = len(df)
@@ -570,12 +569,6 @@ def iterative_winsorize(df: pd.DataFrame, target: str) -> pd.DataFrame:
     return cleaned
 
 
-def _mode_or_first(series: pd.Series):
-    """取众数；若为空（整列 NaN）则退回首条。"""
-    mode = series.mode()
-    return mode.iloc[0] if not mode.empty else series.iloc[0]
-
-
 def _canonical_features(df: pd.DataFrame, target: str) -> pd.DataFrame:
     """把特征规范化为可比较表示：数值列按细粒度网格分桶（近等→同桶），类别列原值。"""
     feats = _feature_cols(df, target)
@@ -600,142 +593,12 @@ def _column_weights(canon: pd.DataFrame, feats: list[str]) -> np.ndarray:
     return np.asarray(weights, dtype=float)
 
 
-def _pair_similarity(canon: pd.DataFrame, feats: list[str], i_arr, j_arr, weights: np.ndarray) -> np.ndarray:
-    """计算候选行对 (i, j) 的加权列一致比例（0~1）。"""
-    if len(feats) == 0 or len(i_arr) == 0:
-        return np.zeros(len(i_arr))
-    agree = np.zeros(len(i_arr), dtype=float)
-    for k, col in enumerate(feats):
-        a = canon[col].to_numpy()
-        agree += weights[k] * (a[i_arr] == a[j_arr]).astype(float)
-    return agree / weights.sum()
-
-
-def _brute_force_pairs(canon: pd.DataFrame, feats: list[str], n: int, weights: np.ndarray) -> np.ndarray:
-    """小数据：两两比对，返回相似度达标的行对 (i<j)。"""
-    agree = np.zeros((n, n), dtype=float)
-    for k, col in enumerate(feats):
-        a = canon[col].to_numpy()
-        agree += weights[k] * (a[:, None] == a[None, :]).astype(float)
-    sim = agree / weights.sum()
-    iu = np.triu_indices(n, k=1)
-    mask = sim[iu] >= _DUP_SIM_THRESHOLD
-    return np.column_stack([iu[0][mask], iu[1][mask]])
-
-
-def _blocking_pairs(canon: pd.DataFrame, feats: list[str], n: int, weights: np.ndarray) -> np.ndarray:
-    """大数据：按「数值列 + 高基数类别列」的规范化值分块，只比对块内行对。"""
-    num_cols = [c for c in feats if pd.api.types.is_numeric_dtype(canon[c])]
-    block_cols = list(num_cols)
-    for col in feats:
-        if col in num_cols:
-            continue
-        if canon[col].nunique(dropna=False) > _DUP_BLOCKING_MIN_CARD:
-            block_cols.append(col)
-
-    seen: set[tuple[int, int]] = set()
-    for col in block_cols:
-        codes = pd.factorize(canon[col], sort=False)[0]
-        order = np.argsort(codes, kind='stable')
-        sc = codes[order]
-        change = np.concatenate(([True], sc[1:] != sc[:-1]))
-        starts = np.nonzero(change)[0]
-        ends = np.concatenate((starts[1:], [len(sc)]))
-        for s, e in zip(starts, ends):
-            size = e - s
-            if size < 2 or size > _DUP_BUCKET_CAP:
-                continue
-            members = order[s:e]
-            ii, jj = np.triu_indices(size, k=1)
-            for a, b in zip(members[ii], members[jj]):
-                seen.add((int(a), int(b)) if a < b else (int(b), int(a)))
-
-    if not seen:
-        return np.empty((0, 2), dtype=int)
-    pairs = np.array(sorted(seen), dtype=int).reshape(-1, 2)
-    sim = _pair_similarity(canon, feats, pairs[:, 0], pairs[:, 1], weights)
-    return pairs[sim >= _DUP_SIM_THRESHOLD]
-
-
-def _near_duplicate_groups(df: pd.DataFrame, target: str) -> list[np.ndarray]:
-    """按「近似重复」把行聚成组，返回每组内的行号数组（独立行也各成一组）。"""
-    n = len(df)
-    feats = _feature_cols(df, target)
-    if n < 2 or not feats:
-        return [np.array([i], dtype=int) for i in range(n)]
-
-    canon = _canonical_features(df, target)
-    weights = _column_weights(canon, feats)
-    if n <= _DUP_BRUTE_MAX:
-        pairs = _brute_force_pairs(canon, feats, n, weights)
-    else:
-        pairs = _blocking_pairs(canon, feats, n, weights)
-
-    parent = np.arange(n)
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for i, j in pairs:
-        ri, rj = find(int(i)), find(int(j))
-        if ri != rj:
-            parent[ri] = rj
-
-    groups: dict[int, list[int]] = {}
-    for i in range(n):
-        groups.setdefault(find(i), []).append(i)
-    return [np.array(v, dtype=int) for v in groups.values()]
-
-
-def near_duplicate_dedupe(df: pd.DataFrame, target: str) -> pd.DataFrame:
-    """复杂策略：近似重复检测后，每组保留一条代表行（缺失最少、且最早出现）。"""
-    groups = _near_duplicate_groups(df, target)
-    feats = _feature_cols(df, target)
-    keep: list[int] = []
-    for grp in groups:
-        if len(grp) == 1:
-            keep.append(int(grp[0]))
-            continue
-        sub = df.iloc[grp]
-        n_missing = sub[feats].isna().sum(axis=1).to_numpy()
-        order = np.lexsort((grp, n_missing))  # 主序：缺失数升序；次序：原始行号升序
-        keep.append(int(grp[order[0]]))
-    return df.iloc[np.sort(keep)].reset_index(drop=True)
-
-
-def near_duplicate_merge(df: pd.DataFrame, target: str) -> pd.DataFrame:
-    """复杂策略：近似重复检测后，逐组合并（数值均值、类别与标签众数）。"""
-    groups = _near_duplicate_groups(df, target)
-    feats = _feature_cols(df, target)
-    num_cols = numeric_columns(df, target)
-    cat_cols = [c for c in feats if c not in num_cols]
-    pieces: list[pd.DataFrame] = []
-    for grp in groups:
-        if len(grp) == 1:
-            pieces.append(df.iloc[grp])
-            continue
-        sub = df.iloc[grp]
-        row: dict = {}
-        for col in num_cols:
-            row[col] = pd.to_numeric(sub[col], errors='coerce').mean()
-        for col in cat_cols:
-            row[col] = _mode_or_first(sub[col])
-        row[target] = _mode_or_first(sub[target])
-        pieces.append(pd.DataFrame([row]))
-    if not pieces:
-        return df.iloc[0:0]
-    return pd.concat(pieces, ignore_index=True).reindex(columns=feats + [target])
-
-
 # ---------------------------------------------------------------------------
 # ZeroER：无监督实体解析（学习式重复检测，对应 CleanML III-B 的 ZeroER [50]）
 # 核心思路（忠实 ZeroER）：不用任何人工标注，而是用「生成式模型」造正/负伪样本
 # ——正样本模拟同一实体的脏副本（扰动若干特征使其不一致）、负样本抽随机远对——训练
 # 一个匹配分类器，再用它给候选行对打分，≥0.5 判重复，最后做传递闭包分组。
-# 与近似重复（near_* 的固定阈值）不同：这里的特征权重与判定阈值都是「学」出来的。
+# 特征权重与判定阈值都是「学」出来的（无需人工设定固定阈值）。
 # ---------------------------------------------------------------------------
 _ZEROER_N_PAIRS = 2000      # 正 / 负伪样本各自的条数
 _ZEROER_CORRUPT_FRAC = 0.25  # 正伪样本（脏副本）污染的特征占比
@@ -761,7 +624,7 @@ def _zeroer_pair_sim(col_data, feats, i_arr, j_arr, weights) -> np.ndarray:
 
 
 def _zeroer_candidate_pairs(df: pd.DataFrame, target: str) -> np.ndarray:
-    """候选行对：小数据暴力全量，大数据按规范化值 blocking（与近似重复一致）。"""
+    """候选行对：小数据暴力全量，大数据按规范化值 blocking。"""
     n = len(df)
     if n < 2:
         return np.empty((0, 2), dtype=int)
@@ -1157,8 +1020,6 @@ CLEANERS = {
     'duplicate': [
         ('drop_duplicates', '删除重复记录', drop_duplicate_rows),
         ('aggregate', '重复记录聚合', aggregate_duplicates),
-        ('near_dedupe', '近似重复去重', near_duplicate_dedupe),
-        ('near_merge', '近似重复合并', near_duplicate_merge),
         ('zeroer', 'ZeroER 无监督去重', zeroer_dedupe),
         ('ditto_dedup', 'Ditto匹配+删除', ditto_dedup),
     ],

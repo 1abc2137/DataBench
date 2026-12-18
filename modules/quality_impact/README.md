@@ -14,13 +14,13 @@
 | --- | --- | --- |
 | 缺失值 `missing_baseline` | 每列按比例注入 NaN | ① 删除含缺失的行 ② 中位数/众数插补 ③ 中位数+哑变量插补 ④ 迭代回归插补 |
 | 离群值 `outlier_impact` | 数值列注入 mean±5σ 极端值 | ① 删除 [Q1−1.5IQR, Q3+1.5IQR] 外的行 ② Winsorize 截断 ③ 孤立森林截断 ④ 迭代 IQR 截断 |
-| 重复记录 `duplicate_impact` | 复制比例实体，副本分精确副本（40%）与脏副本（60%，污染部分字段） | ① 删除完全重复行 ② 重复聚合（数值均值、类别首条） ③ 近似重复去重 ④ 近似重复合并 ⑤ **ZeroER 无监督去重** ⑥ **Ditto 匹配+删除** |
+| 重复记录 `duplicate_impact` | 复制比例实体，副本分精确副本（40%）与脏副本（60%，污染部分字段） | ① 删除完全重复行 ② 重复聚合（数值均值、类别首条） ③ **ZeroER 无监督去重** ④ **Ditto 匹配+删除** |
 | 拼写错误 `typo_impact` | 类别列按比例换成该列另一个已知取值（取值错位，激活错误 one-hot 位） | ① 删除含疑似拼写错误的行 ② 词典纠正（就近正确拼写） ③ **BClean 共现修复** |
 | 模式违规 `pattern_violation_impact` | 类别列按比例换成该列另一个已知取值（优先换字符格式不同的取值） | ① 删除格式违规的行 ② 用高频合法值修复 ③ **BClean 共现修复** |
 
-其中 **ZeroER**（CleanML III-B 复现）是最先进的无监督实体解析方法：无需任何人工标注，用「生成式模型」造正（同一实体的脏副本）/负（随机远对）伪样本训练一个匹配分类器，对候选行对打分并做传递闭包分组，每组只保留一条记录。与近似重复（③④）的固定阈值不同，ZeroER 的列权重与判定阈值都是「学」出来的；论文结论指出它比键碰撞更激进（更多假阳性），本模块同样能观察到。
+其中 **ZeroER**（CleanML III-B 复现）是最先进的无监督实体解析方法：无需任何人工标注，用「生成式模型」造正（同一实体的脏副本）/负（随机远对）伪样本训练一个匹配分类器，对候选行对打分并做传递闭包分组，每组只保留一条记录。ZeroER 的列权重与判定阈值都是「学」出来的；论文结论指出它比键碰撞更激进（更多假阳性），本模块同样能观察到。
 
-**Ditto 匹配去重**（重复记录第⑥策略）：用 BERT 系实体匹配模型（Ditto，`distilbert-base-uncased`）离线预测的重复组去重，每组保留首条。重复组是针对 restaurant / airbnb / movie 三个真实数据集离线生成的产物（`modules/quality_impact/ditto/`），运行时按「特征列名集合」识别当前数据集并读取对应重复组；识别不到或行号越界时原样返回、避免误删。模型权重（约 800MB/个）不提交，只保留重复组与说明。
+**Ditto 匹配去重**（重复记录第④策略）：用 BERT 系实体匹配模型（Ditto，`distilbert-base-uncased`）离线预测的重复组去重，每组保留首条。重复组是针对 restaurant / airbnb / movie 三个真实数据集离线生成的产物（`modules/quality_impact/ditto/`），运行时按「特征列名集合」识别当前数据集并读取对应重复组；识别不到或行号越界时原样返回、避免误删。模型权重（约 800MB/个）不提交，只保留重复组与说明。
 
 **BClean 共现修复**（Bayesian 数据清洗，参考 BClean arXiv:2311.06517 的补偿评分/预检测 Filter）针对「取值错位」——值本身合法但放错了行，词典/格式过滤都抓不到。它对每个类别单元格用「该取值在同行其它列取值条件下的平均条件概率」打分（等价于 BClean 的预检测 Filter），取评分最高的候选修复，仅当最高候选比当前值高 3 倍且置信度 ≥ 0.3 时才替换。它依赖属性间相关性：在 adult（education↔occupation 等强相关）上能检测到简单策略检测不到的取值错位并提升下游 F1；在特征彼此独立的合成数据（quality_demo）或只有一列类别列（movie）上无信号，退化为不修改。
 
@@ -67,7 +67,7 @@ uv run python -m streamlit run app.py
 算法通过 `algorithms/<algorithm_id>/algorithm.json` 注册为 `builtin`，由统一 executor 运行并返回 `AlgorithmResult`，`predictions` 含三部分：
 
 - `quality_metrics`：扰动比例、各条件行数、缺失率 / 重复率 / 拼写错误率 / 模式违规率；
-- `downstream_metrics`：`clean_f1` / `polluted_f1` 与各清洗策略的 `strategyN_f1`（缺失/离群 N=1..4，重复记录 N=1..6，拼写错误/模式违规 N=1..3）；
+- `downstream_metrics`：`clean_f1` / `polluted_f1` 与各清洗策略的 `strategyN_f1`（缺失/离群 N=1..4，重复记录 N=1..4，拼写错误/模式违规 N=1..3）；
 - `comparisons`：各条件（clean / polluted / 各策略）的 `accuracy` / `precision` / `recall` / `f1`。
 
 `metadata` 记录目标列、错误类型、扰动比例、随机种子、分类器和各清洗策略名。页面运行后通过 `save_experiment` 保存完整实验 JSON（配置、指标、元数据、预测结果），样例结果见 `EXPERIMENTS.md`。

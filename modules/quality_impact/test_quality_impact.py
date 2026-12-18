@@ -34,8 +34,6 @@ from modules.quality_impact.common import (
     iterative_impute,
     iterative_winsorize,
     knn_impute,
-    near_duplicate_dedupe,
-    near_duplicate_merge,
     numeric_columns,
     pattern_signature,
     repair_pattern_violations,
@@ -73,8 +71,8 @@ def test_quality_impact_page_entrypoint():
 # ---------------------------------------------------------------------------
 
 ALL_CONDITIONS = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4']
-# 重复记录多两种清洗策略（ZeroER + Ditto），故比缺失/离群多 strategy5/strategy6
-DUPLICATE_CONDITIONS = ALL_CONDITIONS + ['strategy5', 'strategy6']
+# 重复记录同样 4 种清洗策略（删除/聚合/ZeroER/Ditto），与缺失/离群一致
+DUPLICATE_CONDITIONS = ALL_CONDITIONS
 # 拼写错误 / 模式违规各三种清洗策略（简单删行 + 统计修复 + BClean 共现修复）
 THREE_STRATEGY_CONDITIONS = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3']
 
@@ -129,14 +127,6 @@ def test_inject_duplicate_creates_dirty_copies():
     exact_dupes = polluted.duplicated(subset=feats).sum()
     # 部分副本应是「脏副本」（非精确复制），因此精确重复数 < 注入副本数
     assert exact_dupes < n_dup
-
-
-def test_near_duplicate_dedupe_recovers_original_rows():
-    df = _demo_df()
-    polluted = inject_duplicate(df, 'label', 0.3, seed=0)
-    cleaned = near_duplicate_dedupe(polluted, 'label')
-    # 近似去重应清掉注入的副本，行数回落到原始行数附近
-    assert len(cleaned) <= len(df)
 
 
 def test_inject_outlier_preserves_shape_and_changes():
@@ -204,7 +194,7 @@ def test_winsorize_reduces_range():
 
 
 # ---------------------------------------------------------------------------
-# 复杂清洗策略：KNN/迭代插补、孤立森林/迭代截断、近似重复去重/合并
+# 复杂清洗策略：KNN/迭代插补、孤立森林/迭代截断、ZeroER/Ditto 去重
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize('cleaner', [knn_impute, iterative_impute])
@@ -232,14 +222,6 @@ def test_iterative_winsorize_reduces_range():
         clean = pd.to_numeric(cleaned[col], errors='coerce').astype(float)
         assert clean.max() <= poll.max() + 1e-9
         assert clean.min() >= poll.min() - 1e-9
-
-
-@pytest.mark.parametrize('cleaner', [near_duplicate_dedupe, near_duplicate_merge])
-def test_complex_duplicate_cleaners_remove_dupes(cleaner):
-    polluted = inject_duplicate(_demo_df(), 'label', 0.3, seed=0)
-    cleaned = cleaner(polluted, 'label')
-    assert cleaned.duplicated(subset=_feats(cleaned)).sum() == 0
-    assert len(cleaned) < len(polluted)
 
 
 def test_zeroer_dedupe_removes_injected_duplicates():
