@@ -14,8 +14,8 @@
 
 - movie.csv：CleanML 真实重复数据集 Movie（IMDb 电影），
   来自 ``datasets/cleanml/Movie/raw/raw.csv``（Kaggle 镜像下载）。标签列 ``genres``（二分类 0/1）。
-  预处理：``genres`` 重命名为 ``label``，去掉 ``title`` 文本标识列
-  （合成扰动流水线对文本用整数编码会当成有序标量，语义错误）。
+  预处理：``genres`` 重命名为 ``label``，去掉 ``title`` 文本标识列，并剔除
+  ``language`` 为 ``'None'``（缺语言信息）的 2 行（与 Ditto 重复组行号对齐）。
 
 - airbnb.csv：CleanML 真实重复数据集 Airbnb（房屋短租），
   来自 ``datasets/cleanml/Airbnb/raw/raw.csv``。标签列 ``Rating``（Y/N）映射为
@@ -24,8 +24,8 @@
 - restaurant.csv：CleanML 真实重复数据集 Restaurant（餐厅），
   来自 ``datasets/cleanml/Restaurant/raw/raw.csv``。标签列 ``priceRange``
   （二分类 0/1）重命名为 ``label``；去掉自由文本/标识列（name / streetAddress /
-  telephone / website / neighborhood），从 ``categories`` 提取主菜系（前 30 类 + Other），
-  保留 city / state / zipCode / ratingValue / cuisine。
+  website / categories），保留 city / state / zipCode / telephone / ratingValue /
+  neighborhood（与 Ditto 重复组列对齐）。
 
 > CleanML 的 Citation 数据集**不加入**合成扰动实验：它只有 ``CS``（标签）和
 > ``title``（文本）两列，去掉文本标识列后没有任何结构化特征，无法注入缺失/离群/
@@ -151,6 +151,8 @@ def prepare_movie() -> None:
     if 'genres' not in raw.columns or 'label' in raw.columns:
         raise ValueError('CleanML Movie 数据格式与预期不符')
     movie = raw.drop(columns=['title']).rename(columns={'genres': 'label'})
+    # 与组员版对齐：剔除 language 为 'None'（缺语言信息）的 2 行，使行号与 Ditto 重复组一致
+    movie = movie[movie['language'] != 'None']
     _write(movie, 'movie.csv')
 
 
@@ -181,10 +183,8 @@ def prepare_restaurant() -> None:
 
     CleanML Restaurant 原始数据在 ``datasets/cleanml/Restaurant/raw/raw.csv``，标签
     列 ``priceRange``（二分类 0/1）。此处重命名为 ``label``，去掉自由文本/标识列
-    （name / streetAddress / telephone / website / neighborhood），并从 ``categories``
-    提取「主菜系」作为有界类别特征（取逗号分隔第一项，按出现频次保留前 30 类、其余
-    归为 Other），保留 city / state / zipCode / ratingValue。这样避免只保留 4 个粗粒度
-    位置特征时大量行完全相同（导致去重误删 80% 行），又不会引入高基数自由文本。
+    （name / streetAddress / website / categories），保留 city / state / zipCode /
+    telephone / ratingValue / neighborhood——与组员生成 Ditto 重复组时的列一致。
     """
     raw_path = Path(__file__).resolve().parents[2] / 'datasets' / 'cleanml' / 'Restaurant' / 'raw' / 'raw.csv'
     if not raw_path.exists():
@@ -194,14 +194,9 @@ def prepare_restaurant() -> None:
     if 'priceRange' not in raw.columns:
         raise ValueError('CleanML Restaurant 数据格式与预期不符')
 
-    drop = ['name', 'streetAddress', 'telephone', 'website', 'neighborhood']
-    df = raw.drop(columns=[c for c in drop if c in raw.columns])
-    primary = df['categories'].str.split(',').str[0].str.strip()
-    top30 = primary.value_counts().head(30).index
-    df['cuisine'] = primary.where(primary.isin(top30), 'Other')
-    df = df.drop(columns=['categories']).rename(columns={'priceRange': 'label'})
-    feats = [c for c in df.columns if c != 'label']
-    df = df[(df[feats] != '').all(axis=1)].reset_index(drop=True)
+    drop = ['name', 'streetAddress', 'website', 'categories']
+    keep = [c for c in raw.columns if c not in drop and c != 'priceRange']
+    df = raw[keep + ['priceRange']].rename(columns={'priceRange': 'label'})
     _write(df, 'restaurant.csv')
 
 

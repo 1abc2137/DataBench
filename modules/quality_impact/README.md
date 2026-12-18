@@ -41,9 +41,9 @@
 | `quality_demo.csv` | 800 行 × 5 特征 | 项目自建合成样例（`prepare_datasets.prepare_demo` 生成） |
 | `breast_cancer.csv` | 569 行 × 30 特征 | UCI Breast Cancer Wisconsin（sklearn 离线生成） |
 | `adult.csv` | 30,162 行 × 14 特征 | UCI Adult 人口收入（已剔除 `?` 行、`income`→`label` 0/1） |
-| `movie.csv` | 9,329 行 × 6 特征 | CleanML Movie 真实重复数据（IMDb 电影，`genres`→`label`、去 `title`） |
+| `movie.csv` | 9,327 行 × 6 特征 | CleanML Movie 真实重复数据（IMDb 电影，`genres`→`label`、去 `title`、去缺语言行） |
 | `airbnb.csv` | 26,292 行 × 38 特征 | CleanML Airbnb 真实重复数据（`Rating` Y/N→0/1、去 `LocationName`、剔缺失行） |
-| `restaurant.csv` | 12,007 行 × 5 特征 | CleanML Restaurant 真实重复数据（`priceRange`→`label`、去文本/标识列、保留位置+评分+主菜系） |
+| `restaurant.csv` | 12,007 行 × 6 特征 | CleanML Restaurant 真实重复数据（`priceRange`→`label`、去 name/地址/分类，保留位置+电话+评分+社区） |
 
 > CleanML 的 Citation 数据集未加入：它只有 `CS`（标签）+ `title`（文本）两列，去掉文本标识列后没有任何结构化特征，无法注入扰动。
 

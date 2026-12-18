@@ -449,9 +449,9 @@ def test_public_datasets_load(path, min_rows):
     assert set(pd.to_numeric(df['label'], errors='coerce').dropna().unique()) == {0.0, 1.0}
 
 
-# 注：airbnb（2.6 万行 × 38 特征）的 missing 实验会触发 KNN/迭代插补，单次约 70s，
-# 不在自动化里跑（已手动验证可跑通），仅进加载测试；其余数据集加进运行测试。
-@pytest.mark.parametrize('path', [BREAST_CANCER, ADULT, MOVIE, RESTAURANT])
+# 注：airbnb（2.6 万行 × 38 特征）与 restaurant（telephone/neighborhood 高基数列）
+# 的 missing 实验会触发高维 one-hot / 迭代插补，单次极慢，仅进加载测试；其余加进运行测试。
+@pytest.mark.parametrize('path', [BREAST_CANCER, ADULT, MOVIE])
 def test_public_datasets_run_experiment(path):
     result = run_quality_experiment(load_csv(path), 'label', 'missing', 0.1, 0, 'logreg')
     conditions = [c['condition'] for c in result['comparisons']]

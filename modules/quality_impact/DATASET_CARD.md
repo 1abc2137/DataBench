@@ -89,11 +89,11 @@
 
 | 文件 | 角色 | 行数 | 列数 | 大小 | 主键 |
 | --- | --- | ---: | ---: | ---: | --- |
-| `movie.csv` | 公开二分类数据（真实重复） | 9,329 | 7 | 315 KB | 无 |
+| `movie.csv` | 公开二分类数据（真实重复） | 9,327 | 7 | 315 KB | 无 |
 
 - 字段：6 个特征（`budget` 预算、`language` 语言、`duration` 时长、`year` 年份、`vote_count` 票数、`score` 评分）加 `label`。
-- 标签定义：0/1 二分类，分布 0→5930（63.5%）、1→3399（36.5%）。
-- 预处理：`genres` 重命名为 `label`；去掉 `title` 文本标识列（合成扰动流水线对文本做整数编码会当成有序标量，语义错误，CleanML 原实验对 `title` 走 TF-IDF）。
+- 标签定义：0/1 二分类，分布 0→5928（63.6%）、1→3399（36.4%）。
+- 预处理：`genres` 重命名为 `label`；去掉 `title` 文本标识列，并剔除 `language` 为 `None`（缺语言信息）的 2 行（与 Ditto 重复组行号对齐）。
 - 说明：这是 CleanML 的「重复记录」场景真实数据（`title` 存在真实重复，`language` 列含 `en`/`English` 等同义不一致值），放入合成扰动实验便于在更大规模真实数据上观察扰动与清洗效果。
 
 ## airbnb.csv（CleanML Airbnb 真实重复数据集）
@@ -132,12 +132,12 @@
 
 | 文件 | 角色 | 行数 | 列数 | 大小 | 主键 |
 | --- | --- | ---: | ---: | ---: | --- |
-| `restaurant.csv` | 公开二分类数据（真实重复） | 12,007 | 6 | 307 KB | 无 |
+| `restaurant.csv` | 公开二分类数据（真实重复） | 12,007 | 7 | 307 KB | 无 |
 
-- 字段：5 个结构化特征（`city`、`state`、`zipCode`、`ratingValue`、`cuisine` 主菜系）加 `label`。
+- 字段：6 个结构化特征（`city`、`state`、`zipCode`、`telephone`、`ratingValue`、`neighborhood`）加 `label`。
 - 标签定义：0/1 二分类，1→7526、0→4481。
-- 预处理：`priceRange` 重命名为 `label`；去掉自由文本/标识列（`name`/`streetAddress`/`telephone`/`website`/`neighborhood`）；从 `categories` 提取主菜系（逗号分隔第一项，前 30 类 + Other）。
-- 说明：去掉 `name`/`telephone` 等标识列后，结构化特征较粗，大量餐厅在特征空间完全相同，因此重复检测（尤其近似去重/ZeroER）会比较激进——这是粗粒度特征下的真实表现，也是 CleanML 论文「重复清洗多为负向/不显著影响」的一个例证。
+- 预处理：`priceRange` 重命名为 `label`；去掉自由文本/标识列（`name`/`streetAddress`/`website`/`categories`），保留 `city`/`state`/`zipCode`/`telephone`/`ratingValue`/`neighborhood`（与 Ditto 重复组列对齐）。
+- 说明：保留 `telephone` 作键列、`neighborhood` 作社区特征，与组员生成 Ditto 重复组时的列一致，供 Ditto 匹配去重使用。
 
 ## 通用说明
 
