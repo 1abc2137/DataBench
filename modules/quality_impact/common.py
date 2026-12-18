@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
@@ -423,6 +426,22 @@ def impute_median_mode(df: pd.DataFrame, target: str) -> pd.DataFrame:
         else:
             mode = cleaned[col].mode()
             cleaned[col] = cleaned[col].fillna(mode.iloc[0] if not mode.empty else 'missing')
+    return cleaned
+
+
+def impute_median_dummy(df: pd.DataFrame, target: str) -> pd.DataFrame:
+    """论文方法 Median+Dummy：数值列中位数填充，类别列填 ``'missing'`` 哑变量。
+
+    与 ``impute_median_mode`` 的区别在类别列：众数插补把缺失并入最常见的类别，
+    哑变量则把“缺失”保留为一个独立取值，避免掩盖缺失本身的信息。
+    """
+    cleaned = df.copy()
+    for col in _feature_cols(df, target):
+        numeric = pd.to_numeric(cleaned[col], errors='coerce')
+        if numeric.notna().any():
+            cleaned[col] = numeric.fillna(numeric.median())
+        else:
+            cleaned[col] = cleaned[col].fillna('missing')
     return cleaned
 
 
@@ -1070,11 +1089,63 @@ def bclean_cooccurrence_repair(df: pd.DataFrame, target: str) -> pd.DataFrame:
     return cleaned
 
 
+_DITTO_DIR = Path(__file__).with_name('ditto')
+_DITTO_CACHE: dict[str, object] = {}
+
+
+def _load_ditto_manifest() -> dict[tuple, dict]:
+    """数据集签名（特征列名集合）→ 重复组文件。"""
+    if 'manifest' not in _DITTO_CACHE:
+        with (_DITTO_DIR / 'manifest.json').open(encoding='utf-8') as fh:
+            items = json.load(fh)
+        _DITTO_CACHE['manifest'] = {
+            tuple(sorted(item['columns'])): item for item in items
+        }
+    return _DITTO_CACHE['manifest']  # type: ignore[return-value]
+
+
+def _load_ditto_groups(file_name: str) -> list[list[int]]:
+    key = f'groups:{file_name}'
+    if key not in _DITTO_CACHE:
+        with (_DITTO_DIR / file_name).open(encoding='utf-8') as fh:
+            _DITTO_CACHE[key] = json.load(fh)
+    return _DITTO_CACHE[key]  # type: ignore[return-value]
+
+
+def ditto_dedup(df: pd.DataFrame, target: str) -> pd.DataFrame:
+    """按 Ditto 预测出的重复组去重：每组保留第一条出现的行。
+
+    重复组是离线实验针对具体数据集生成的，通过特征列名集合识别当前数据；
+    识别不到（或行号越界）时原样返回，避免在其它数据上误删。
+    """
+    feats = tuple(sorted(_feature_cols(df, target)))
+    entry = _load_ditto_manifest().get(feats)
+    if entry is None:
+        return df
+
+    ids = pd.to_numeric(df['__row_id'], errors='coerce')
+    if ids.isna().any() or ids.max() >= entry['rows']:
+        return df
+
+    groups = _load_ditto_groups(entry['file'])
+    present = set(ids.astype(int))
+    drop: set[int] = set()
+    for group in groups:
+        members = [i for i in group if i in present]
+        if len(members) > 1:
+            drop.update(members[1:])
+
+    cleaned = df[~ids.astype(int).isin(drop)] if drop else df
+    # 注入的副本与原件特征完全相同且共用 __row_id，按行号无法区分，
+    # 因此再按特征做一次完全重复删除，把副本一并清掉。
+    return drop_duplicate_rows(cleaned, target)
+
+
 CLEANERS = {
     'missing': [
         ('drop_rows', '删除缺失行', drop_missing_rows),
         ('impute', '中位数/众数插补', impute_median_mode),
-        ('knn_impute', 'K近邻插补', knn_impute),
+        ('impute_dummy', '中位数+哑变量插补', impute_median_dummy),
         ('iterative_impute', '迭代回归插补', iterative_impute),
     ],
     'outlier': [
@@ -1089,6 +1160,7 @@ CLEANERS = {
         ('near_dedupe', '近似重复去重', near_duplicate_dedupe),
         ('near_merge', '近似重复合并', near_duplicate_merge),
         ('zeroer', 'ZeroER 无监督去重', zeroer_dedupe),
+        ('ditto_dedup', 'Ditto匹配+删除', ditto_dedup),
     ],
     'typo': [
         ('drop_typos', '删除疑似拼写错误行', drop_typo_rows),

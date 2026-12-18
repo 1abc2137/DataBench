@@ -17,11 +17,13 @@ from modules.quality_impact.common import (
     bclean_cooccurrence_repair,
     categorical_columns,
     correct_typos,
+    ditto_dedup,
     drop_duplicate_rows,
     drop_missing_rows,
     drop_outlier_rows,
     drop_pattern_violation_rows,
     drop_typo_rows,
+    impute_median_dummy,
     impute_median_mode,
     inject_duplicate,
     inject_missing,
@@ -71,8 +73,8 @@ def test_quality_impact_page_entrypoint():
 # ---------------------------------------------------------------------------
 
 ALL_CONDITIONS = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4']
-# 重复记录多一种清洗策略（ZeroER），故比缺失/离群多一个 strategy5
-DUPLICATE_CONDITIONS = ALL_CONDITIONS + ['strategy5']
+# 重复记录多两种清洗策略（ZeroER + Ditto），故比缺失/离群多 strategy5/strategy6
+DUPLICATE_CONDITIONS = ALL_CONDITIONS + ['strategy5', 'strategy6']
 # 拼写错误 / 模式违规各三种清洗策略（简单删行 + 统计修复 + BClean 共现修复）
 THREE_STRATEGY_CONDITIONS = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3']
 
@@ -160,6 +162,22 @@ def test_impute_median_mode_no_nan():
     cleaned = impute_median_mode(polluted, 'label')
     assert cleaned[_feats(cleaned)].isna().sum().sum() == 0
     assert len(cleaned) == len(polluted)
+
+
+def test_impute_median_dummy_categorical_uses_missing_sentinel():
+    # 组员 Median+Dummy 方法：类别列缺失填 'missing' 哑变量，而非并入众数
+    df = _demo_df()
+    df.loc[df.index[0], 'edu'] = np.nan
+    cleaned = impute_median_dummy(df, 'label')
+    assert cleaned['edu'].isna().sum() == 0
+    assert 'missing' in cleaned['edu'].astype(str).values
+
+
+def test_ditto_dedup_noop_without_manifest_entry():
+    # quality_demo 不在 Ditto manifest 里，ditto_dedup 应原样返回
+    df = _demo_df()
+    cleaned = ditto_dedup(df, 'label')
+    assert len(cleaned) == len(df)
 
 
 def test_drop_duplicate_rows_removes_dupes():

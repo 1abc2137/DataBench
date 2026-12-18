@@ -44,7 +44,7 @@ BUILTIN_DATASETS = {
     },
 }
 
-CONDITION_ORDER = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4', 'strategy5']
+CONDITION_ORDER = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4', 'strategy5', 'strategy6']
 CONDITION_LABELS = {
     'clean': '原始干净',
     'polluted': '污染后（不清洗）',
@@ -53,6 +53,7 @@ CONDITION_LABELS = {
     'strategy3': '策略三',
     'strategy4': '策略四',
     'strategy5': '策略五',
+    'strategy6': '策略六',
 }
 
 CLASSIFIER_LABELS = {'logreg': 'Logistic Regression', 'random_forest': 'Random Forest'}
@@ -68,6 +69,7 @@ QUALITY_LABELS = {
     'rows_strategy3': '策略三行数',
     'rows_strategy4': '策略四行数',
     'rows_strategy5': '策略五行数',
+    'rows_strategy6': '策略六行数',
     'missing_rate': '缺失率',
     'duplicate_rate': '重复率',
     'typo_rate': '拼写错误率',
