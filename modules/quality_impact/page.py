@@ -27,9 +27,24 @@ BUILTIN_DATASETS = {
         'path': ROOT / 'datasets/samples/adult.csv',
         'dataset_id': 'adult_v1',
     },
+    'movie': {
+        'label': 'Movie 电影（CleanML 真实数据）',
+        'path': ROOT / 'datasets/samples/movie.csv',
+        'dataset_id': 'movie_v1',
+    },
+    'airbnb': {
+        'label': 'Airbnb 房屋短租（CleanML 真实数据）',
+        'path': ROOT / 'datasets/samples/airbnb.csv',
+        'dataset_id': 'airbnb_v1',
+    },
+    'restaurant': {
+        'label': 'Restaurant 餐厅（CleanML 真实数据）',
+        'path': ROOT / 'datasets/samples/restaurant.csv',
+        'dataset_id': 'restaurant_v1',
+    },
 }
 
-CONDITION_ORDER = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4']
+CONDITION_ORDER = ['clean', 'polluted', 'strategy1', 'strategy2', 'strategy3', 'strategy4', 'strategy5']
 CONDITION_LABELS = {
     'clean': '原始干净',
     'polluted': '污染后（不清洗）',
@@ -37,6 +52,7 @@ CONDITION_LABELS = {
     'strategy2': '策略二',
     'strategy3': '策略三',
     'strategy4': '策略四',
+    'strategy5': '策略五',
 }
 
 CLASSIFIER_LABELS = {'logreg': 'Logistic Regression', 'random_forest': 'Random Forest'}
@@ -51,8 +67,29 @@ QUALITY_LABELS = {
     'rows_strategy2': '策略二行数',
     'rows_strategy3': '策略三行数',
     'rows_strategy4': '策略四行数',
+    'rows_strategy5': '策略五行数',
     'missing_rate': '缺失率',
     'duplicate_rate': '重复率',
+    'typo_rate': '拼写错误率',
+    'pattern_violation_rate': '模式违规率',
+}
+
+CLEANING_QUALITY_LABELS = {
+    'rows_after': '清洗后行数',
+    'rows_removed': '删除行数',
+    'error_rate_before': '清洗前错误率',
+    'error_rate_after': '清洗后错误率',
+    'repair_precision': '修复精确率',
+    'repair_recall': '修复召回率',
+    'repair_f1': '修复 F1',
+    'detect_precision': '检测精确率',
+    'detect_recall': '检测召回率',
+    'over_cleaned_cells': '误伤单元格',
+    'numeric_rmse': '数值 RMSE',
+    'copies_injected': '注入副本数',
+    'copies_remaining': '残留副本数',
+    'copy_removal_recall': '副本去除召回率',
+    'original_rows_lost': '误删源行数',
 }
 
 
@@ -89,8 +126,60 @@ def _format_quality_value(key: str, value) -> str:
     return str(value)
 
 
+def _render_cleaning_quality(result) -> None:
+    """展示清洗质量：每个清洗策略对照 ground truth 的修复 / 检测 / 残留错误指标。"""
+    cq = result.predictions.get('cleaning_quality', {})
+    if not cq:
+        return
+    labels = _condition_labels(result)
+
+    order = [
+        'error_rate_before', 'error_rate_after',
+        'repair_precision', 'repair_recall', 'repair_f1',
+        'detect_precision', 'detect_recall',
+        'numeric_rmse', 'over_cleaned_cells',
+        'rows_after', 'rows_removed',
+        'copies_injected', 'copies_remaining', 'copy_removal_recall', 'original_rows_lost',
+    ]
+    all_keys: list[str] = []
+    for d in cq.values():
+        for k in d:
+            if k not in all_keys:
+                all_keys.append(k)
+    keys = [k for k in order if k in all_keys] + [k for k in all_keys if k not in order]
+
+    pct_keys = {'error_rate_before', 'error_rate_after', 'repair_precision', 'repair_recall',
+                'repair_f1', 'detect_precision', 'detect_recall', 'copy_removal_recall'}
+
+    def fmt(k, v):
+        if v is None:
+            return '—'
+        if k in pct_keys:
+            return f'{v:.2%}'
+        if k == 'numeric_rmse':
+            return f'{v:.3f}'
+        if isinstance(v, (int, float)):
+            return f'{v:,.0f}'
+        return str(v)
+
+    rows = []
+    for cond, d in cq.items():
+        row = {'策略': labels.get(cond, cond)}
+        for k in keys:
+            row[CLEANING_QUALITY_LABELS.get(k, k)] = fmt(k, d.get(k))
+        rows.append(row)
+    st.dataframe(pd.DataFrame(rows), width='stretch', hide_index=True)
+    st.caption(
+        '修复精确率/召回率 = 改对的错误格 ÷ 被清洗器触碰的错误格 / 全部错误格（类别列，精确匹配）；'
+        '检测 = 清洗器改动格中的真错误占比、覆盖全部错误的比例；'
+        '数值 RMSE = 数值列修复值相对真值的均方根误差；「—」表示该指标对本次清洗不适用。'
+    )
+
+
 def _render_single(result, conditions) -> None:
     f1 = _f1_by_condition(result)
+    # 只展示本次结果里实际存在的条件（例如缺失/离群没有策略五）
+    conditions = [c for c in conditions if c in f1]
     clean_f1 = f1.get('clean')
     labels = _condition_labels(result)
 
@@ -125,8 +214,11 @@ def _render_single(result, conditions) -> None:
         )
         st.dataframe(q_df, width='stretch', hide_index=True)
 
+    with st.expander('清洗质量评估（对照 ground truth）'):
+        _render_cleaning_quality(result)
 
-def render() -> None:
+
+def _render_perturbation() -> None:
     # ---- 数据 ----
     st.markdown('#### 数据')
     uploaded = st.file_uploader('上传 CSV（不超过 10MB，上传后优先）', type=['csv'])
@@ -221,6 +313,11 @@ def render() -> None:
         curve_df = pd.DataFrame.from_dict(rows, orient='index')
         curve_df = curve_df.rename(columns=CONDITION_LABELS)
         curve_df.index.name = '扰动比例'
-        show_cols = [CONDITION_LABELS[c] for c in conditions if c in CONDITION_LABELS]
+        # 只保留用户选中、且本次结果里实际存在的条件列（例如缺失/离群没有策略五）
+        show_cols = [CONDITION_LABELS[c] for c in conditions if c in CONDITION_LABELS and CONDITION_LABELS[c] in curve_df.columns]
         st.markdown('#### 扰动比例 → F1 变化')
         st.line_chart(curve_df[show_cols], width='stretch')
+
+
+def render() -> None:
+    _render_perturbation()

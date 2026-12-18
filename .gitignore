@@ -18,3 +18,9 @@ Thumbs.db
 
 # 大型原始数据不提交，用 modules/quality_impact/prepare_datasets.py 重新生成
 datasets/samples/adult.csv
+datasets/samples/movie.csv
+datasets/samples/airbnb.csv
+datasets/samples/restaurant.csv
+
+# CleanML 真实重复数据集（从 Kaggle 镜像下载）
+datasets/cleanml/
